@@ -11,15 +11,13 @@ jobs:
   unpack:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: main
-      - name: Extract archive without executing its contents
+      - name: Download archive directly (no git checkout)
         run: |
+          curl -fL --retry 3 "https://raw.githubusercontent.com/fedorermilov361-bit/123/main/mcode.zip" -o /tmp/mcode.zip
           mkdir -p /tmp/mcode-unpacked
-          unzip -q mcode.zip -d /tmp/mcode-unpacked
-          find /tmp/mcode-unpacked -maxdepth 3 -type f | head -200
+          unzip -q /tmp/mcode.zip -d /tmp/mcode-unpacked
+          echo "Extracted files:"
+          find /tmp/mcode-unpacked -maxdepth 4 -type f | head -300
       - name: Upload extracted source
         uses: actions/upload-artifact@v4
         with:
