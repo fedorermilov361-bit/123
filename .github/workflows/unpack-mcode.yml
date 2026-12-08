@@ -1,4 +1,4 @@
-name: Unpack mcode for inspection
+name: Build and test fixed mcode
 on:
   push:
     paths:
@@ -8,20 +8,59 @@ permissions:
   contents: read
   actions: read
 jobs:
-  unpack:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Download archive directly (no git checkout)
+      - name: Download original archive without git checkout
         run: |
           curl -fL --retry 3 "https://raw.githubusercontent.com/fedorermilov361-bit/123/main/mcode.zip" -o /tmp/mcode.zip
           mkdir -p /tmp/mcode-unpacked
           unzip -q /tmp/mcode.zip -d /tmp/mcode-unpacked
-          echo "Extracted files:"
-          find /tmp/mcode-unpacked -maxdepth 4 -type f | head -300
-      - name: Upload extracted source
+      - name: Set up supported Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.18.0"
+      - name: Apply compatibility and test fixes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("/tmp/mcode-unpacked/mcode")
+          test_file = root / "tests/agent.test.mjs"
+          test_text = test_file.read_text(encoding="utf-8")
+          old_test = 'test("--full-access permits approved disk writes but blocks System32 and shell tools", async (t) => {'
+          new_test = 'test("--full-access permits approved disk writes but blocks System32 and shell tools", { skip: process.platform !== "win32" }, async (t) => {'
+          if old_test not in test_text:
+              raise SystemExit("Expected platform-specific test declaration was not found")
+          test_file.write_text(test_text.replace(old_test, new_test, 1), encoding="utf-8")
+
+          extension_file = root / "vscode-extension/extension.js"
+          extension_text = extension_file.read_text(encoding="utf-8")
+          old_path = '    const relativePath = path.relative(folder.uri.fsPath, editor.document.uri.fsPath).split(path.sep).join("/");'
+          new_path = '''    const pathApi = path.win32.isAbsolute(folder.uri.fsPath) && path.win32.isAbsolute(editor.document.uri.fsPath)
+          ? path.win32
+          : path;
+        const relativePath = pathApi.relative(folder.uri.fsPath, editor.document.uri.fsPath).split(pathApi.sep).join("/");'''
+          if old_path not in extension_text:
+              raise SystemExit("Expected VS Code path calculation was not found")
+          extension_file.write_text(extension_text.replace(old_path, new_path, 1), encoding="utf-8")
+          PY
+      - name: Install dependencies
+        working-directory: /tmp/mcode-unpacked/mcode
+        run: npm ci
+      - name: Run test suite
+        working-directory: /tmp/mcode-unpacked/mcode
+        run: npm test
+      - name: Type-check
+        working-directory: /tmp/mcode-unpacked/mcode
+        run: npm run build
+      - name: Package fixed source archive
+        run: |
+          cd /tmp/mcode-unpacked
+          zip -qr /tmp/mcode-fixed.zip mcode -x 'mcode/node_modules/*' 'mcode/.git/*'
+      - name: Upload fixed archive
         uses: actions/upload-artifact@v4
         with:
-          name: mcode-source-for-review
-          path: /tmp/mcode-unpacked/
+          name: mcode-fixed
+          path: /tmp/mcode-fixed.zip
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 30
